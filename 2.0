@@ -1,0 +1,483 @@
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+# ============================================================
+# CISCO CATALYST 9400 - SHOW TECH GUI
+# ============================================================
+
+# Configuration
+$scriptDir = $PSScriptRoot
+
+if ([string]::IsNullOrWhiteSpace($scriptDir)) {
+    $scriptDir = (Get-Location).Path
+}
+
+$plinkPath = Join-Path $scriptDir "plink.exe"
+$outputDir = "C:\SwitchLogs"
+
+# Create output directory
+if (-not (Test-Path $outputDir)) {
+    New-Item -Path $outputDir -ItemType Directory -Force |
+        Out-Null
+}
+
+# Fonts
+$font = New-Object System.Drawing.Font("Segoe UI", 12)
+$titleFont = New-Object System.Drawing.Font(
+    "Segoe UI", 16,
+    [System.Drawing.FontStyle]::Bold
+)
+
+# ============================================================
+# CREATE FORM
+# ============================================================
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = "Cisco Catalyst 9400 - Show Tech Tool"
+$form.Size = New-Object System.Drawing.Size(850, 750)
+$form.StartPosition = "CenterScreen"
+$form.Font = $font
+$form.MinimumSize = New-Object System.Drawing.Size(850, 750)
+$form.AutoScaleMode = "Dpi"
+
+# Title
+$title = New-Object System.Windows.Forms.Label
+$title.Text = "Cisco Catalyst 9400 - Show Tech"
+$title.Font = $titleFont
+$title.Location = New-Object System.Drawing.Point(25, 20)
+$title.Size = New-Object System.Drawing.Size(780, 45)
+$form.Controls.Add($title)
+
+# ============================================================
+# INPUT FIELDS
+# ============================================================
+
+$labels = @(
+    "Switch IP:",
+    "Username:",
+    "Password:",
+    "Output File:"
+)
+
+$controls = @{}
+
+for ($i = 0; $i -lt $labels.Length; $i++) {
+
+    $y = 85 + ($i * 60)
+
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = $labels[$i]
+    $label.Location = New-Object System.Drawing.Point(25, $y)
+    $label.Size = New-Object System.Drawing.Size(160, 35)
+
+    $textbox = New-Object System.Windows.Forms.TextBox
+    $textbox.Location = New-Object System.Drawing.Point(190, $y)
+    $textbox.Size = New-Object System.Drawing.Size(590, 35)
+
+    if ($labels[$i] -eq "Password:") {
+        $textbox.UseSystemPasswordChar = $true
+    }
+
+    if ($labels[$i] -eq "Output File:") {
+        $textbox.ReadOnly = $true
+    }
+
+    $controls[$labels[$i]] = $textbox
+
+    $form.Controls.Add($label)
+    $form.Controls.Add($textbox)
+}
+
+# ============================================================
+# AUTO-GENERATE OUTPUT FILE
+# ============================================================
+
+$controls["Switch IP:"].Add_TextChanged({
+
+    $ip = $controls["Switch IP:"].Text.Trim()
+
+    if ($ip -match '^\d{1,3}(\.\d{1,3}){3}$') {
+
+        $filename = "${ip}_show_tech.txt"
+
+        $controls["Output File:"].Text = Join-Path `
+            $outputDir $filename
+
+    } else {
+
+        $controls["Output File:"].Text = ""
+
+    }
+})
+
+# ============================================================
+# BUTTONS
+# ============================================================
+
+$runButton = New-Object System.Windows.Forms.Button
+$runButton.Text = "Run Show Tech"
+$runButton.Location = New-Object System.Drawing.Point(190, 340)
+$runButton.Size = New-Object System.Drawing.Size(200, 50)
+$form.Controls.Add($runButton)
+
+$cancelButton = New-Object System.Windows.Forms.Button
+$cancelButton.Text = "Cancel"
+$cancelButton.Location = New-Object System.Drawing.Point(410, 340)
+$cancelButton.Size = New-Object System.Drawing.Size(150, 50)
+$cancelButton.Enabled = $false
+$form.Controls.Add($cancelButton)
+
+# ============================================================
+# PROGRESS BAR
+# ============================================================
+
+$progressBar = New-Object System.Windows.Forms.ProgressBar
+$progressBar.Location = New-Object System.Drawing.Point(25, 410)
+$progressBar.Size = New-Object System.Drawing.Size(755, 30)
+$progressBar.Style = "Blocks"
+$form.Controls.Add($progressBar)
+
+# ============================================================
+# STATUS LABEL
+# ============================================================
+
+$statusLabel = New-Object System.Windows.Forms.Label
+$statusLabel.Text = "Status: Ready"
+$statusLabel.Location = New-Object System.Drawing.Point(25, 455)
+$statusLabel.Size = New-Object System.Drawing.Size(755, 35)
+$form.Controls.Add($statusLabel)
+
+# ============================================================
+# OUTPUT WINDOW
+# ============================================================
+
+$outputBox = New-Object System.Windows.Forms.TextBox
+$outputBox.Location = New-Object System.Drawing.Point(25, 500)
+$outputBox.Size = New-Object System.Drawing.Size(755, 170)
+$outputBox.Multiline = $true
+$outputBox.ScrollBars = "Vertical"
+$outputBox.ReadOnly = $true
+$outputBox.Font = New-Object System.Drawing.Font("Consolas", 10)
+$form.Controls.Add($outputBox)
+
+# ============================================================
+# BACKGROUND PROCESS STATE
+# ============================================================
+
+$script:sshProcess = $null
+$script:outputFile = $null
+$script:cancelRequested = $false
+
+# Thread-safe queue for SSH output
+$script:outputQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+
+# Capture stdout
+$stdoutHandler = [System.Diagnostics.DataReceivedEventHandler] {
+
+    param($sender, $eventArgs)
+
+    if ($null -ne $eventArgs.Data) {
+        $script:outputQueue.Enqueue($eventArgs.Data)
+    }
+}
+
+# Capture stderr
+$stderrHandler = [System.Diagnostics.DataReceivedEventHandler] {
+
+    param($sender, $eventArgs)
+
+    if ($null -ne $eventArgs.Data) {
+        $script:outputQueue.Enqueue(
+            "SSH ERROR: " + $eventArgs.Data
+        )
+    }
+}
+
+# ============================================================
+# GUI TIMER
+# ============================================================
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 250
+
+$timer.Add_Tick({
+
+    # Transfer queued output to GUI
+    $line = $null
+
+    while ($script:outputQueue.TryDequeue([ref]$line)) {
+
+        $outputBox.AppendText(
+            $line + [Environment]::NewLine
+        )
+    }
+
+    # Check process completion
+    if ($null -ne $script:sshProcess) {
+
+        if ($script:sshProcess.HasExited) {
+
+            $timer.Stop()
+
+            $exitCode = $script:sshProcess.ExitCode
+
+            # Drain any remaining output
+            Start-Sleep -Milliseconds 100
+
+            while ($script:outputQueue.TryDequeue([ref]$line)) {
+                $outputBox.AppendText(
+                    $line + [Environment]::NewLine
+                )
+            }
+
+            # Save collected output
+            $outputText = $outputBox.Text
+
+            if ($script:cancelRequested) {
+
+                $statusLabel.Text = "Status: Cancelled"
+
+            } elseif ($exitCode -eq 0 -and
+                      -not [string]::IsNullOrWhiteSpace($outputText)) {
+
+                $outputText | Out-File `
+                    -FilePath $script:outputFile `
+                    -Encoding utf8
+
+                $statusLabel.Text = "Status: Completed"
+
+                [System.Windows.Forms.MessageBox]::Show(
+                    "Show Tech collection completed.`n`nFile: $script:outputFile",
+                    "Completed",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Information
+                )
+
+            } else {
+
+                $statusLabel.Text = "Status: SSH Failed"
+
+                [System.Windows.Forms.MessageBox]::Show(
+                    "SSH failed or returned no output. Check the output window.",
+                    "SSH Error",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Error
+                )
+            }
+
+            $progressBar.Style = "Blocks"
+            $progressBar.Value = 0
+
+            $runButton.Enabled = $true
+            $runButton.Text = "Run Show Tech"
+
+            $cancelButton.Enabled = $false
+
+            foreach ($control in $controls.Values) {
+                if (-not $control.ReadOnly) {
+                    $control.Enabled = $true
+                }
+            }
+
+            $script:sshProcess.Dispose()
+            $script:sshProcess = $null
+        }
+    }
+})
+
+# ============================================================
+# RUN BUTTON
+# ============================================================
+
+$runButton.Add_Click({
+
+    $ip = $controls["Switch IP:"].Text.Trim()
+    $user = $controls["Username:"].Text.Trim()
+    $pass = $controls["Password:"].Text
+    $outFile = $controls["Output File:"].Text.Trim()
+
+    # Validate IP
+    $parsedIP = $null
+
+    if (-not [System.Net.IPAddress]::TryParse(
+        $ip, [ref]$parsedIP
+    ) -or
+        $parsedIP.AddressFamily -ne
+        [System.Net.Sockets.AddressFamily]::InterNetwork) {
+
+        $statusLabel.Text = "Status: Invalid IP address"
+        return
+    }
+
+    if ([string]::IsNullOrWhiteSpace($user) -or
+        [string]::IsNullOrWhiteSpace($pass)) {
+
+        $statusLabel.Text = "Status: Enter username and password"
+        return
+    }
+
+    if (-not (Test-Path $plinkPath)) {
+
+        [System.Windows.Forms.MessageBox]::Show(
+            "Cannot find plink.exe at:`n$plinkPath",
+            "Missing Plink"
+        )
+
+        return
+    }
+
+    # Reset GUI
+    $outputBox.Clear()
+
+    $script:outputQueue =
+        [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+
+    $script:cancelRequested = $false
+    $script:outputFile = $outFile
+
+    $runButton.Enabled = $false
+    $runButton.Text = "Running..."
+
+    $cancelButton.Enabled = $true
+
+    foreach ($control in $controls.Values) {
+        $control.Enabled = $false
+    }
+
+    $progressBar.Style = "Marquee"
+    $progressBar.MarqueeAnimationSpeed = 30
+
+    $statusLabel.Text = "Status: Connecting to $ip..."
+
+    # ========================================================
+    # CREATE SSH PROCESS
+    # ========================================================
+
+    try {
+
+        $processInfo = New-Object System.Diagnostics.ProcessStartInfo
+
+        $processInfo.FileName = $plinkPath
+
+        $processInfo.Arguments = "-ssh -t -batch -l $user -pw `"$pass`" $ip"
+
+        $processInfo.UseShellExecute = $false
+        $processInfo.CreateNoWindow = $true
+
+        $processInfo.RedirectStandardInput = $true
+        $processInfo.RedirectStandardOutput = $true
+        $processInfo.RedirectStandardError = $true
+
+        $processInfo.StandardOutputEncoding =
+            [System.Text.Encoding]::UTF8
+
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo = $processInfo
+
+        $process.add_OutputDataReceived($stdoutHandler)
+        $process.add_ErrorDataReceived($stderrHandler)
+
+        $started = $process.Start()
+
+        if (-not $started) {
+            throw "Unable to start Plink."
+        }
+
+        $script:sshProcess = $process
+
+        $process.BeginOutputReadLine()
+        $process.BeginErrorReadLine()
+
+        # ====================================================
+        # SEND CISCO COMMANDS
+        # ====================================================
+
+        $process.StandardInput.WriteLine("terminal length 0")
+        $process.StandardInput.WriteLine("terminal width 0")
+        $process.StandardInput.WriteLine("show tech-support")
+        $process.StandardInput.WriteLine("exit")
+
+        $process.StandardInput.Flush()
+        $process.StandardInput.Close()
+
+        $statusLabel.Text = "Status: Collecting Show Tech..."
+
+        $timer.Start()
+
+    } catch {
+
+        $timer.Stop()
+
+        $statusLabel.Text = "Status: Error"
+
+        $outputBox.AppendText(
+            "ERROR: $($_.Exception.Message)"
+        )
+
+        if ($null -ne $script:sshProcess) {
+
+            if (-not $script:sshProcess.HasExited) {
+                $script:sshProcess.Kill()
+            }
+
+            $script:sshProcess.Dispose()
+            $script:sshProcess = $null
+        }
+
+        $progressBar.Style = "Blocks"
+        $progressBar.Value = 0
+
+        $runButton.Enabled = $true
+        $runButton.Text = "Run Show Tech"
+        $cancelButton.Enabled = $false
+
+        foreach ($control in $controls.Values) {
+            if (-not $control.ReadOnly) {
+                $control.Enabled = $true
+            }
+        }
+    }
+})
+
+# ============================================================
+# CANCEL BUTTON
+# ============================================================
+
+$cancelButton.Add_Click({
+
+    $script:cancelRequested = $true
+
+    if ($null -ne $script:sshProcess) {
+
+        if (-not $script:sshProcess.HasExited) {
+
+            $script:sshProcess.Kill()
+        }
+    }
+
+    $statusLabel.Text = "Status: Cancelling..."
+})
+
+# ============================================================
+# FORM CLOSING
+# ============================================================
+
+$form.Add_FormClosing({
+
+    $timer.Stop()
+
+    if ($null -ne $script:sshProcess) {
+
+        if (-not $script:sshProcess.HasExited) {
+            $script:sshProcess.Kill()
+        }
+
+        $script:sshProcess.Dispose()
+    }
+})
+
+# ============================================================
+# DISPLAY FORM
+# ============================================================
+
+[void]$form.ShowDialog()
