@@ -34,10 +34,10 @@ $titleFont = New-Object System.Drawing.Font(
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "Cisco Catalyst 9400 - Show Tech Tool"
-$form.Size = New-Object System.Drawing.Size(850, 750)
+$form.Size = New-Object System.Drawing.Size(1050, 800)
 $form.StartPosition = "CenterScreen"
 $form.Font = $font
-$form.MinimumSize = New-Object System.Drawing.Size(850, 750)
+$form.MinimumSize = New-Object System.Drawing.Size(1050, 800)
 $form.AutoScaleMode = "Dpi"
 
 # Title
@@ -156,26 +156,26 @@ $controls["Switch IP:"].Add_Leave({
 $runButton = New-Object System.Windows.Forms.Button
 $runButton.Text = "Run Show Tech"
 $runButton.Location = New-Object System.Drawing.Point(25, 340)
-$runButton.Size = New-Object System.Drawing.Size(180, 50)
+$runButton.Size = New-Object System.Drawing.Size(235, 65)
 $form.Controls.Add($runButton)
 
 $logButton = New-Object System.Windows.Forms.Button
 $logButton.Text = "Run Show Log"
-$logButton.Location = New-Object System.Drawing.Point(215, 340)
-$logButton.Size = New-Object System.Drawing.Size(180, 50)
+$logButton.Location = New-Object System.Drawing.Point(270, 340)
+$logButton.Size = New-Object System.Drawing.Size(235, 65)
 $form.Controls.Add($logButton)
 
 $cancelButton = New-Object System.Windows.Forms.Button
 $cancelButton.Text = "Cancel"
-$cancelButton.Location = New-Object System.Drawing.Point(405, 340)
-$cancelButton.Size = New-Object System.Drawing.Size(165, 50)
+$cancelButton.Location = New-Object System.Drawing.Point(515, 340)
+$cancelButton.Size = New-Object System.Drawing.Size(235, 65)
 $cancelButton.Enabled = $false
 $form.Controls.Add($cancelButton)
 
 $trustButton = New-Object System.Windows.Forms.Button
 $trustButton.Text = "Register Host Key"
-$trustButton.Location = New-Object System.Drawing.Point(580, 340)
-$trustButton.Size = New-Object System.Drawing.Size(200, 50)
+$trustButton.Location = New-Object System.Drawing.Point(760, 340)
+$trustButton.Size = New-Object System.Drawing.Size(235, 65)
 $form.Controls.Add($trustButton)
 
 # ============================================================
