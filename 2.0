@@ -42,7 +42,7 @@ $form.AutoScaleMode = "Dpi"
 
 # Title
 $title = New-Object System.Windows.Forms.Label
-$title.Text = "Cisco Catalyst 9400 - Show Tech"
+$title.Text = "SCOI Switch Toolbox"
 $title.Font = $titleFont
 $title.Location = New-Object System.Drawing.Point(25, 20)
 $title.Size = New-Object System.Drawing.Size(780, 45)
@@ -155,21 +155,27 @@ $controls["Switch IP:"].Add_Leave({
 
 $runButton = New-Object System.Windows.Forms.Button
 $runButton.Text = "Run Show Tech"
-$runButton.Location = New-Object System.Drawing.Point(190, 340)
-$runButton.Size = New-Object System.Drawing.Size(200, 50)
+$runButton.Location = New-Object System.Drawing.Point(25, 340)
+$runButton.Size = New-Object System.Drawing.Size(180, 50)
 $form.Controls.Add($runButton)
+
+$logButton = New-Object System.Windows.Forms.Button
+$logButton.Text = "Run Show Log"
+$logButton.Location = New-Object System.Drawing.Point(215, 340)
+$logButton.Size = New-Object System.Drawing.Size(180, 50)
+$form.Controls.Add($logButton)
 
 $cancelButton = New-Object System.Windows.Forms.Button
 $cancelButton.Text = "Cancel"
-$cancelButton.Location = New-Object System.Drawing.Point(410, 340)
-$cancelButton.Size = New-Object System.Drawing.Size(150, 50)
+$cancelButton.Location = New-Object System.Drawing.Point(405, 340)
+$cancelButton.Size = New-Object System.Drawing.Size(165, 50)
 $cancelButton.Enabled = $false
 $form.Controls.Add($cancelButton)
 
 $trustButton = New-Object System.Windows.Forms.Button
 $trustButton.Text = "Register Host Key"
-$trustButton.Location = [System.Drawing.Point]::new(580, 340)
-$trustButton.Size = [System.Drawing.Size]::new(200, 50)
+$trustButton.Location = New-Object System.Drawing.Point(580, 340)
+$trustButton.Size = New-Object System.Drawing.Size(200, 50)
 $form.Controls.Add($trustButton)
 
 # ============================================================
@@ -316,6 +322,8 @@ $timer.Add_Tick({
         # Reset buttons
         $runButton.Enabled = $true
         $runButton.Text = "Run Show Tech"
+        $logButton.Enabled = $true
+        $logButton.Text = "Run Show Log"
         $cancelButton.Enabled = $false
         $trustButton.Enabled = $true
 
@@ -333,15 +341,20 @@ $timer.Add_Tick({
 })
 
 # ============================================================
-# RUN BUTTON
+# SWITCH COMMAND EXECUTION FUNCTION
 # ============================================================
 
-$runButton.Add_Click({
+function Start-SwitchCommand {
+
+    param(
+        [string]$command,
+        [string]$fileSuffix,
+        [string]$taskName
+    )
 
     $ip = $controls["Switch IP:"].Text.Trim()
     $user = $controls["Username:"].Text.Trim()
     $pass = $controls["Password:"].Text
-    $outFile = $controls["Output File:"].Text.Trim()
 
     # Validate IP
     $parsedIP = $null
@@ -372,6 +385,9 @@ $runButton.Add_Click({
 
         return
     }
+    $outFile = Join-Path $outputDir "${ip}_${fileSuffix}.txt"
+
+    $controls["Output File:"].Text = $outFile
 
     # Reset GUI
     $outputBox.Clear()
@@ -380,7 +396,13 @@ $runButton.Add_Click({
     $script:outputFile = $outFile
 
     $runButton.Enabled = $false
-    $runButton.Text = "Running..."
+    $logButton.Enabled = $false
+
+    if ($command -eq "show logging") {
+        $logButton.Text = "Running..."
+    } else {
+        $runButton.Text = "Running..."
+    }
 
     $cancelButton.Enabled = $true
     $trustButton.Enabled = $false
@@ -438,13 +460,12 @@ $runButton.Add_Click({
 
         $process.StandardInput.WriteLine("terminal length 0")
         $process.StandardInput.WriteLine("terminal width 0")
-        $process.StandardInput.WriteLine("show tech-support")
+        $process.StandardInput.WriteLine($command)
         $process.StandardInput.WriteLine("exit")
 
         $process.StandardInput.Flush()
-        $process.StandardInput.Close()
 
-        $statusLabel.Text = "Status: Collecting Show Tech..."
+        $statusLabel.Text = "Status: Collecting $taskName..."
 
         $timer.Start()
 
@@ -473,6 +494,8 @@ $runButton.Add_Click({
 
         $runButton.Enabled = $true
         $runButton.Text = "Run Show Tech"
+        $logButton.Enabled = $true
+        $logButton.Text = "Run Show Log"
         $cancelButton.Enabled = $false
         $trustButton.Enabled = $true
 
@@ -480,6 +503,25 @@ $runButton.Add_Click({
             $control.Enabled = $true
         }
     }
+}
+$runButton.Add_Click({
+
+    Start-SwitchCommand `
+        -command "show tech-support" `
+        -fileSuffix "show_tech" `
+        -taskName "Show Tech"
+})
+
+# ============================================================
+# SHOW LOG BUTTON EVENT
+# ============================================================
+
+$logButton.Add_Click({
+
+    Start-SwitchCommand `
+        -command "show logging" `
+        -fileSuffix "show_log" `
+        -taskName "Show Log"
 })
 
 # ============================================================
