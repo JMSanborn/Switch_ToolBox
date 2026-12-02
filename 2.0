@@ -118,7 +118,7 @@ $controls["Switch IP:"].Add_Leave({
 
     $ip = $controls["Switch IP:"].Text.Trim()
 
-    # Validate IP address
+    # Validate IPv4 address
     $parsedIP = $null
 
     if (-not [System.Net.IPAddress]::TryParse(
@@ -127,28 +127,26 @@ $controls["Switch IP:"].Add_Leave({
         return
     }
 
-    # Check if registration was already launched
-    if ($script:registeredIPs -contains $ip) {
+    if ($parsedIP.AddressFamily -ne
+        [System.Net.Sockets.AddressFamily]::InterNetwork) {
         return
     }
 
-    # Verify Plink exists
-    if (-not (Test-Path $plinkPath)) {
-        $statusLabel.Text = "Status: Plink not found"
-        return
+    # Check PuTTY registry cache
+    $registryPath = "HKCU:\Software\SimonTatham\PuTTY\SshHostKeys"
+
+    if (Test-Path $registryPath) {
+
+        $cachedKeys = Get-Item -Path $registryPath
+
+        if ($cachedKeys.GetValueNames() -contains "rsa2@22:$ip") {
+
+            $statusLabel.Text = "Status: SSH host key cached"
+            return
+        }
     }
 
-    # Launch SSH registration window
-    $statusLabel.Text = "Status: Verify SSH host key..."
-
-    Start-Process -FilePath $plinkPath `
-        -ArgumentList "-ssh -l admin $ip" `
-        -Wait
-
-    # Track registration attempt
-    $script:registeredIPs += $ip
-
-    $statusLabel.Text = "Status: Ready"
+    $statusLabel.Text = "Status: Host key not cached. Use Register Host Key."
 })
 
 # ============================================================
@@ -215,30 +213,8 @@ $script:sshProcess = $null
 $script:outputFile = $null
 $script:cancelRequested = $false
 
-# Thread-safe queue for SSH output
-$script:outputQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
-
-# Capture stdout
-$stdoutHandler = [System.Diagnostics.DataReceivedEventHandler] {
-
-    param($sender, $eventArgs)
-
-    if ($null -ne $eventArgs.Data) {
-        $script:outputQueue.Enqueue($eventArgs.Data)
-    }
-}
-
-# Capture stderr
-$stderrHandler = [System.Diagnostics.DataReceivedEventHandler] {
-
-    param($sender, $eventArgs)
-
-    if ($null -ne $eventArgs.Data) {
-        $script:outputQueue.Enqueue(
-            "SSH ERROR: " + $eventArgs.Data
-        )
-    }
-}
+$script:stdoutTask = $null
+$script:stderrTask = $null
 
 # ============================================================
 # GUI TIMER
@@ -249,86 +225,110 @@ $timer.Interval = 250
 
 $timer.Add_Tick({
 
-    # Transfer queued output to GUI
-    $line = $null
-
-    while ($script:outputQueue.TryDequeue([ref]$line)) {
-
-        $outputBox.AppendText(
-            $line + [Environment]::NewLine
-        )
+    if ($null -eq $script:sshProcess) {
+        return
     }
 
-    # Check process completion
-    if ($null -ne $script:sshProcess) {
+    if (-not $script:sshProcess.HasExited) {
+        return
+    }
 
-        if ($script:sshProcess.HasExited) {
+    if (-not $script:stdoutTask.IsCompleted -or
+        -not $script:stderrTask.IsCompleted) {
+        return
+    }
 
-            $timer.Stop()
+    $timer.Stop()
 
-            $exitCode = $script:sshProcess.ExitCode
+    try {
 
-            # Drain any remaining output
-            Start-Sleep -Milliseconds 100
+        # Retrieve SSH results
+        $exitCode = $script:sshProcess.ExitCode
 
-            while ($script:outputQueue.TryDequeue([ref]$line)) {
-                $outputBox.AppendText(
-                    $line + [Environment]::NewLine
-                )
-            }
+        $sshOutput = $script:stdoutTask.GetAwaiter().GetResult()
+        $sshErrors = $script:stderrTask.GetAwaiter().GetResult()
 
-            # Save collected output
-            $outputText = $outputBox.Text
+        # Display SSH output
+        $outputBox.Text = $sshOutput
 
-            if ($script:cancelRequested) {
+        # Display SSH diagnostics
+        if (-not [string]::IsNullOrWhiteSpace($sshErrors)) {
 
-                $statusLabel.Text = "Status: Cancelled"
+            $outputBox.AppendText(
+                "`r`n--- SSH DIAGNOSTICS ---`r`n"
+            )
 
-            } elseif ($exitCode -eq 0 -and
-                      -not [string]::IsNullOrWhiteSpace($outputText)) {
-
-                $outputText | Out-File `
-                    -FilePath $script:outputFile `
-                    -Encoding utf8
-
-                $statusLabel.Text = "Status: Completed"
-
-                [System.Windows.Forms.MessageBox]::Show(
-                    "Show Tech collection completed.`n`nFile: $script:outputFile",
-                    "Completed",
-                    [System.Windows.Forms.MessageBoxButtons]::OK,
-                    [System.Windows.Forms.MessageBoxIcon]::Information
-                )
-
-            } else {
-
-                $statusLabel.Text = "Status: SSH Failed"
-
-                [System.Windows.Forms.MessageBox]::Show(
-                    "SSH failed or returned no output. Check the output window.",
-                    "SSH Error",
-                    [System.Windows.Forms.MessageBoxButtons]::OK,
-                    [System.Windows.Forms.MessageBoxIcon]::Error
-                )
-            }
-
-            $progressBar.Style = "Blocks"
-            $progressBar.Value = 0
-
-            $runButton.Enabled = $true
-            $runButton.Text = "Run Show Tech"
-
-            $cancelButton.Enabled = $false
-
-            foreach ($control in $controls.Values) {
-                if (-not $control.ReadOnly) {
-                    $control.Enabled = $true
-                }
-            }
-
-            $script:sshProcess.Dispose()
-            $script:sshProcess = $null
+            $outputBox.AppendText($sshErrors)
         }
+
+        $outputBox.AppendText(
+            "`r`nExit Code: $exitCode"
+        )
+
+        # Check execution status
+        if ($script:cancelRequested) {
+
+            $statusLabel.Text = "Status: Cancelled"
+
+        } elseif ($exitCode -ne 0) {
+
+            $statusLabel.Text = "Status: SSH Failed ($exitCode)"
+
+            [void][System.Windows.Forms.MessageBox]::Show(
+                "SSH failed with exit code $exitCode.`nCheck the output window.",
+                "SSH Error"
+            )
+
+        } elseif ([string]::IsNullOrWhiteSpace($sshOutput)) {
+
+            $statusLabel.Text = "Status: No Output Received"
+
+        } else {
+
+            # Save SSH output
+            $sshOutput | Out-File `
+                -FilePath $script:outputFile `
+                -Encoding utf8 `
+                -ErrorAction Stop
+
+            $statusLabel.Text = "Status: Output Saved"
+
+            [void][System.Windows.Forms.MessageBox]::Show(
+                "SSH output saved to:`n$script:outputFile",
+                "Output Saved"
+            )
+        }
+
+    } catch {
+
+        $statusLabel.Text = "Status: Error"
+
+        $outputBox.AppendText(
+            "`r`nERROR: $($_.Exception.Message)"
+        )
+
+    } finally {
+
+        # Reset progress bar
+        $progressBar.Style = "Blocks"
+        $progressBar.Value = 0
+
+        # Reset buttons
+        $runButton.Enabled = $true
+        $runButton.Text = "Run Show Tech"
+        $cancelButton.Enabled = $false
+        $trustButton.Enabled = $true
+
+        # Re-enable input fields
+        foreach ($control in $controls.Values) {
+            $control.Enabled = $true
+        }
+
+        # Clean up SSH process
+        $script:sshProcess.Dispose()
+        $script:sshProcess = $null
+        $script:stdoutTask = $null
+        $script:stderrTask = $null
     }
 })
 
@@ -376,9 +376,6 @@ $runButton.Add_Click({
     # Reset GUI
     $outputBox.Clear()
 
-    $script:outputQueue =
-        [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
-
     $script:cancelRequested = $false
     $script:outputFile = $outFile
 
@@ -386,6 +383,7 @@ $runButton.Add_Click({
     $runButton.Text = "Running..."
 
     $cancelButton.Enabled = $true
+    $trustButton.Enabled = $false
 
     foreach ($control in $controls.Values) {
         $control.Enabled = $false
@@ -422,20 +420,18 @@ $runButton.Add_Click({
         $process = New-Object System.Diagnostics.Process
         $process.StartInfo = $processInfo
 
-        $process.add_OutputDataReceived($stdoutHandler)
-        $process.add_ErrorDataReceived($stderrHandler)
+       $started = $process.Start()
 
-        $started = $process.Start()
-
-        if (-not $started) {
+       if (-not $started) {
             throw "Unable to start Plink."
         }
 
         $script:sshProcess = $process
 
-        $process.BeginOutputReadLine()
-        $process.BeginErrorReadLine()
-
+        # Capture SSH output and errors asynchronously
+        $script:stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $script:stderrTask = $process.StandardError.ReadToEndAsync()
+        
         # ====================================================
         # SEND CISCO COMMANDS
         # ====================================================
@@ -478,11 +474,10 @@ $runButton.Add_Click({
         $runButton.Enabled = $true
         $runButton.Text = "Run Show Tech"
         $cancelButton.Enabled = $false
+        $trustButton.Enabled = $true
 
         foreach ($control in $controls.Values) {
-            if (-not $control.ReadOnly) {
-                $control.Enabled = $true
-            }
+            $control.Enabled = $true
         }
     }
 })
