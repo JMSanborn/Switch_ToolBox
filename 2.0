@@ -255,7 +255,8 @@ $timer.Add_Tick({
         $sshErrors = $script:stderrTask.GetAwaiter().GetResult()
 
         # Display SSH output
-        $outputBox.Text = $sshOutput
+        #$outputBox.Text = $sshOutput
+        $outputBox.AppendText("`r`n$sshOutput")
 
         # Display SSH diagnostics
         if (-not [string]::IsNullOrWhiteSpace($sshErrors)) {
@@ -457,6 +458,14 @@ function Start-SwitchCommand {
         # ====================================================
         # SEND CISCO COMMANDS
         # ====================================================
+
+        $outputBox.AppendText(
+            "DEBUG: Command = [$command]`r`n"
+        )
+
+        $outputBox.AppendText(
+            "DEBUG: Output File = [$outFile]`r`n"
+        )
 
         $process.StandardInput.WriteLine("terminal length 0")
         $process.StandardInput.WriteLine("terminal width 0")
