@@ -127,6 +127,12 @@ $cancelButton.Size = New-Object System.Drawing.Size(150, 50)
 $cancelButton.Enabled = $false
 $form.Controls.Add($cancelButton)
 
+$trustButton = New-Object System.Windows.Forms.Button
+$trustButton.Text = "Register Host Key"
+$trustButton.Location = [System.Drawing.Point]::new(580, 340)
+$trustButton.Size = [System.Drawing.Size]::new(200, 50)
+$form.Controls.Add($trustButton)
+
 # ============================================================
 # PROGRESS BAR
 # ============================================================
@@ -458,6 +464,23 @@ $cancelButton.Add_Click({
     $statusLabel.Text = "Status: Cancelling..."
 })
 
+# ============================================================
+# TRUST BUTTON
+# ============================================================
+
+$trustButton.Add_Click({
+
+    $ip = $controls["Switch IP:"].Text.Trim()
+    $user = $controls["Username:"].Text.Trim()
+
+    if (-not ($ip -and $user)) {
+        $statusLabel.Text = "Enter IP and username first."
+        return
+    }
+
+    Start-Process -FilePath $plinkPath `
+        -ArgumentList "-ssh -l $user $ip"
+})
 # ============================================================
 # FORM CLOSING
 # ============================================================
