@@ -405,8 +405,9 @@ $runButton.Add_Click({
         $processInfo = New-Object System.Diagnostics.ProcessStartInfo
 
         $processInfo.FileName = $plinkPath
+        $processInfo.Arguments = "-ssh -v -t -batch -P 22 -l `"$user`" -pw `"$pass`" $ip"
 
-        $processInfo.Arguments = "-ssh -t -batch -l $user -pw `"$pass`" $ip"
+        #$processInfo.Arguments = "-ssh -t -batch -l $user -pw `"$pass`" $ip"
 
         $processInfo.UseShellExecute = $false
         $processInfo.CreateNoWindow = $true
