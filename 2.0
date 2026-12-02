@@ -111,6 +111,47 @@ $controls["Switch IP:"].Add_TextChanged({
 })
 
 # ============================================================
+# AUTOMATICALLY REGISTER SSH HOST FILE
+# ============================================================
+
+$controls["Switch IP:"].Add_Leave({
+
+    $ip = $controls["Switch IP:"].Text.Trim()
+
+    # Validate IP address
+    $parsedIP = $null
+
+    if (-not [System.Net.IPAddress]::TryParse(
+        $ip, [ref]$parsedIP
+    )) {
+        return
+    }
+
+    # Check if registration was already launched
+    if ($script:registeredIPs -contains $ip) {
+        return
+    }
+
+    # Verify Plink exists
+    if (-not (Test-Path $plinkPath)) {
+        $statusLabel.Text = "Status: Plink not found"
+        return
+    }
+
+    # Launch SSH registration window
+    $statusLabel.Text = "Status: Verify SSH host key..."
+
+    Start-Process -FilePath $plinkPath `
+        -ArgumentList "-ssh -l admin $ip" `
+        -Wait
+
+    # Track registration attempt
+    $script:registeredIPs += $ip
+
+    $statusLabel.Text = "Status: Ready"
+})
+
+# ============================================================
 # BUTTONS
 # ============================================================
 
